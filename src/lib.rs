@@ -1,5 +1,7 @@
 // pa24r — P-Code Assembler for COR24
 
+pub mod lexer;
+
 // .p24 header constants
 pub const P24_MAGIC: [u8; 4] = [0x50, 0x32, 0x34, 0x00]; // "P24\0"
 pub const P24_VERSION: u8 = 1;
