@@ -54,7 +54,10 @@ pub fn tokenize(source: &str) -> Vec<Located> {
 
             // Comma.
             if ch == b',' {
-                tokens.push(Located { token: Token::Comma, line: line_num });
+                tokens.push(Located {
+                    token: Token::Comma,
+                    line: line_num,
+                });
                 pos += 1;
                 continue;
             }
@@ -63,16 +66,23 @@ pub fn tokenize(source: &str) -> Vec<Located> {
             if ch == b'.' {
                 let start = pos;
                 pos += 1;
-                while pos < chars.len() && (chars[pos].is_ascii_alphanumeric() || chars[pos] == b'_') {
+                while pos < chars.len()
+                    && (chars[pos].is_ascii_alphanumeric() || chars[pos] == b'_')
+                {
                     pos += 1;
                 }
                 let name = std::str::from_utf8(&chars[start..pos]).unwrap().to_string();
-                tokens.push(Located { token: Token::Directive(name), line: line_num });
+                tokens.push(Located {
+                    token: Token::Directive(name),
+                    line: line_num,
+                });
                 continue;
             }
 
             // Number: starts with digit, or '-' followed by digit.
-            if ch.is_ascii_digit() || (ch == b'-' && pos + 1 < chars.len() && chars[pos + 1].is_ascii_digit()) {
+            if ch.is_ascii_digit()
+                || (ch == b'-' && pos + 1 < chars.len() && chars[pos + 1].is_ascii_digit())
+            {
                 let start = pos;
                 if ch == b'-' {
                     pos += 1;
@@ -82,7 +92,10 @@ pub fn tokenize(source: &str) -> Vec<Located> {
                 }
                 let text = std::str::from_utf8(&chars[start..pos]).unwrap();
                 let value: i32 = text.parse().unwrap();
-                tokens.push(Located { token: Token::Number(value), line: line_num });
+                tokens.push(Located {
+                    token: Token::Number(value),
+                    line: line_num,
+                });
                 continue;
             }
 
@@ -90,7 +103,9 @@ pub fn tokenize(source: &str) -> Vec<Located> {
             if ch.is_ascii_alphabetic() || ch == b'_' {
                 let start = pos;
                 pos += 1;
-                while pos < chars.len() && (chars[pos].is_ascii_alphanumeric() || chars[pos] == b'_') {
+                while pos < chars.len()
+                    && (chars[pos].is_ascii_alphanumeric() || chars[pos] == b'_')
+                {
                     pos += 1;
                 }
                 let text = std::str::from_utf8(&chars[start..pos]).unwrap();
@@ -116,7 +131,10 @@ pub fn tokenize(source: &str) -> Vec<Located> {
         }
 
         // Emit a newline token to mark line boundaries.
-        tokens.push(Located { token: Token::Newline, line: line_num });
+        tokens.push(Located {
+            token: Token::Newline,
+            line: line_num,
+        });
     }
 
     tokens
@@ -136,7 +154,10 @@ mod tests {
     fn blank_lines() {
         let tokens = tokenize("\n\n");
         // "\n\n" splits into ["", ""] via .lines() → 2 newline tokens
-        let newlines: Vec<_> = tokens.iter().filter(|t| t.token == Token::Newline).collect();
+        let newlines: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token == Token::Newline)
+            .collect();
         assert_eq!(newlines.len(), 2);
     }
 
@@ -150,7 +171,10 @@ mod tests {
     #[test]
     fn inline_comment() {
         let tokens = tokenize("push 42 ; push the answer");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 2);
         assert_eq!(non_nl[0].token, Token::Identifier("push".into()));
         assert_eq!(non_nl[1].token, Token::Number(42));
@@ -159,7 +183,10 @@ mod tests {
     #[test]
     fn simple_instruction() {
         let tokens = tokenize("halt");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 1);
         assert_eq!(non_nl[0].token, Token::Identifier("halt".into()));
     }
@@ -167,7 +194,10 @@ mod tests {
     #[test]
     fn instruction_with_operand() {
         let tokens = tokenize("push 255");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 2);
         assert_eq!(non_nl[0].token, Token::Identifier("push".into()));
         assert_eq!(non_nl[1].token, Token::Number(255));
@@ -176,7 +206,10 @@ mod tests {
     #[test]
     fn negative_number() {
         let tokens = tokenize("push -1");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 2);
         assert_eq!(non_nl[1].token, Token::Number(-1));
     }
@@ -184,7 +217,10 @@ mod tests {
     #[test]
     fn label_definition() {
         let tokens = tokenize("loop_start:");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 1);
         assert_eq!(non_nl[0].token, Token::Label("loop_start".into()));
     }
@@ -192,7 +228,10 @@ mod tests {
     #[test]
     fn label_with_instruction() {
         let tokens = tokenize("start: push 0");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 3);
         assert_eq!(non_nl[0].token, Token::Label("start".into()));
         assert_eq!(non_nl[1].token, Token::Identifier("push".into()));
@@ -202,7 +241,10 @@ mod tests {
     #[test]
     fn proc_directive() {
         let tokens = tokenize(".proc main 0");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 3);
         assert_eq!(non_nl[0].token, Token::Directive(".proc".into()));
         assert_eq!(non_nl[1].token, Token::Identifier("main".into()));
@@ -212,7 +254,10 @@ mod tests {
     #[test]
     fn end_directive() {
         let tokens = tokenize(".end");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 1);
         assert_eq!(non_nl[0].token, Token::Directive(".end".into()));
     }
@@ -220,7 +265,10 @@ mod tests {
     #[test]
     fn data_directive() {
         let tokens = tokenize(".data hello 72, 101, 108");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 7);
         assert_eq!(non_nl[0].token, Token::Directive(".data".into()));
         assert_eq!(non_nl[1].token, Token::Identifier("hello".into()));
@@ -234,7 +282,10 @@ mod tests {
     #[test]
     fn global_directive() {
         let tokens = tokenize(".global count 1");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 3);
         assert_eq!(non_nl[0].token, Token::Directive(".global".into()));
         assert_eq!(non_nl[1].token, Token::Identifier("count".into()));
@@ -244,7 +295,10 @@ mod tests {
     #[test]
     fn const_directive() {
         let tokens = tokenize(".const MAX 100");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 3);
         assert_eq!(non_nl[0].token, Token::Directive(".const".into()));
         assert_eq!(non_nl[1].token, Token::Identifier("MAX".into()));
@@ -258,16 +312,25 @@ mod tests {
         for dir in [".module", ".export", ".extern", ".endmodule"] {
             let input = format!("{dir} some_name");
             let tokens = tokenize(&input);
-            let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
-            assert_eq!(non_nl[0].token, Token::Directive(dir.into()),
-                "metadata directive {dir} should be tokenized");
+            let non_nl: Vec<_> = tokens
+                .iter()
+                .filter(|t| t.token != Token::Newline)
+                .collect();
+            assert_eq!(
+                non_nl[0].token,
+                Token::Directive(dir.into()),
+                "metadata directive {dir} should be tokenized"
+            );
         }
     }
 
     #[test]
     fn symbol_reference_as_operand() {
         let tokens = tokenize("call main");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 2);
         assert_eq!(non_nl[0].token, Token::Identifier("call".into()));
         assert_eq!(non_nl[1].token, Token::Identifier("main".into()));
@@ -276,7 +339,8 @@ mod tests {
     #[test]
     fn line_numbers_tracked() {
         let tokens = tokenize("halt\npush 1\nadd");
-        let idents: Vec<_> = tokens.iter()
+        let idents: Vec<_> = tokens
+            .iter()
             .filter(|t| matches!(t.token, Token::Identifier(_)))
             .collect();
         assert_eq!(idents[0].line, 1); // halt
@@ -287,7 +351,10 @@ mod tests {
     #[test]
     fn tabs_as_whitespace() {
         let tokens = tokenize("\t\tpush\t42");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 2);
         assert_eq!(non_nl[0].token, Token::Identifier("push".into()));
         assert_eq!(non_nl[1].token, Token::Number(42));
@@ -296,7 +363,10 @@ mod tests {
     #[test]
     fn underscore_identifiers() {
         let tokens = tokenize("_foo_bar");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl.len(), 1);
         assert_eq!(non_nl[0].token, Token::Identifier("_foo_bar".into()));
     }
@@ -313,11 +383,13 @@ mod tests {
 .end
 ";
         let tokens = tokenize(source);
-        let directives: Vec<_> = tokens.iter()
+        let directives: Vec<_> = tokens
+            .iter()
             .filter(|t| matches!(t.token, Token::Directive(_)))
             .collect();
         assert_eq!(directives.len(), 2); // .proc, .end
-        let numbers: Vec<_> = tokens.iter()
+        let numbers: Vec<_> = tokens
+            .iter()
             .filter(|t| matches!(t.token, Token::Number(_)))
             .collect();
         assert_eq!(numbers.len(), 4); // 0, 1, 2, 1
@@ -326,14 +398,20 @@ mod tests {
     #[test]
     fn large_negative_number() {
         let tokens = tokenize("push -8388608");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl[1].token, Token::Number(-8_388_608));
     }
 
     #[test]
     fn zero_value() {
         let tokens = tokenize("push 0");
-        let non_nl: Vec<_> = tokens.iter().filter(|t| t.token != Token::Newline).collect();
+        let non_nl: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.token != Token::Newline)
+            .collect();
         assert_eq!(non_nl[1].token, Token::Number(0));
     }
 }

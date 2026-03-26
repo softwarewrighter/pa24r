@@ -277,19 +277,467 @@ impl std::fmt::Display for LoadError {
     }
 }
 
+use std::collections::HashMap;
+
+use lexer::{Token, tokenize};
+
+/// Metadata directives from pl24r that we silently skip.
+const METADATA_DIRECTIVES: &[&str] = &[".module", ".export", ".extern", ".endmodule"];
+
+/// Symbol type for tracking what kind of entity a name refers to.
+#[derive(Debug, Clone, Copy)]
+enum SymType {
+    Code,
+    Data,
+    Global,
+    Const,
+}
+
+/// A symbol table entry.
+#[derive(Debug, Clone)]
+struct Symbol {
+    value: u32,
+    sym_type: SymType,
+    line: usize,
+}
+
 /// Assemble .spc source into separate code and data segments.
-pub fn assemble(_source: &str) -> AssemblyResult {
-    todo!("assembler not yet implemented")
+pub fn assemble(source: &str) -> AssemblyResult {
+    let tokens = tokenize(source);
+    let mut symbols: HashMap<String, Symbol> = HashMap::new();
+    let mut errors: Vec<AssemblyError> = Vec::new();
+    let mut data_bytes: Vec<u8> = Vec::new();
+    let mut code_offset: u32 = 0;
+    let mut data_offset: u32 = 0;
+    let mut global_offset: u32 = 0;
+    let mut entry_point: Option<u32> = None;
+
+    // ── Pass 1: Symbol Collection ──
+
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        match &tok.token {
+            Token::Newline => {
+                i += 1;
+            }
+
+            Token::Label(name) => {
+                if let Err(e) =
+                    insert_symbol(&mut symbols, name, code_offset, SymType::Code, tok.line)
+                {
+                    errors.push(e);
+                }
+                i += 1;
+            }
+
+            Token::Directive(dir) => {
+                let line = tok.line;
+                i += 1;
+                match dir.as_str() {
+                    ".proc" => {
+                        // .proc <name> <nargs>
+                        let name = expect_identifier(&tokens, &mut i);
+                        if let Some(name) = name {
+                            if name == "main" {
+                                entry_point = Some(code_offset);
+                            }
+                            if let Err(e) =
+                                insert_symbol(&mut symbols, &name, code_offset, SymType::Code, line)
+                            {
+                                errors.push(e);
+                            }
+                        } else {
+                            errors.push(AssemblyError {
+                                line,
+                                message: ".proc missing name".into(),
+                            });
+                        }
+                        // Skip nargs (and any other trailing tokens on this line)
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                    ".end" => {
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                    ".data" => {
+                        // .data <name> <byte>, <byte>, ...
+                        let name = expect_identifier(&tokens, &mut i);
+                        if let Some(name) = name {
+                            if let Err(e) =
+                                insert_symbol(&mut symbols, &name, data_offset, SymType::Data, line)
+                            {
+                                errors.push(e);
+                            }
+                        } else {
+                            errors.push(AssemblyError {
+                                line,
+                                message: ".data missing name".into(),
+                            });
+                        }
+                        // Collect bytes
+                        while i < tokens.len() && tokens[i].token != Token::Newline {
+                            match &tokens[i].token {
+                                Token::Number(n) => {
+                                    data_bytes.push(*n as u8);
+                                    data_offset += 1;
+                                    i += 1;
+                                }
+                                Token::Comma => {
+                                    i += 1;
+                                }
+                                _ => {
+                                    i += 1;
+                                }
+                            }
+                        }
+                    }
+                    ".global" => {
+                        // .global <name> <count>
+                        let name = expect_identifier(&tokens, &mut i);
+                        let count = expect_number(&tokens, &mut i).unwrap_or(1);
+                        if let Some(name) = name {
+                            if let Err(e) = insert_symbol(
+                                &mut symbols,
+                                &name,
+                                global_offset,
+                                SymType::Global,
+                                line,
+                            ) {
+                                errors.push(e);
+                            }
+                        } else {
+                            errors.push(AssemblyError {
+                                line,
+                                message: ".global missing name".into(),
+                            });
+                        }
+                        global_offset += count as u32 * 3;
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                    ".const" => {
+                        // .const <name> <value>
+                        let name = expect_identifier(&tokens, &mut i);
+                        let value = expect_number(&tokens, &mut i).unwrap_or(0);
+                        if let Some(name) = name {
+                            if let Err(e) = insert_symbol(
+                                &mut symbols,
+                                &name,
+                                value as u32,
+                                SymType::Const,
+                                line,
+                            ) {
+                                errors.push(e);
+                            }
+                        } else {
+                            errors.push(AssemblyError {
+                                line,
+                                message: ".const missing name".into(),
+                            });
+                        }
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                    d if METADATA_DIRECTIVES.contains(&d) => {
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                    _ => {
+                        // Unknown directive — skip silently (may be from pl24r)
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                }
+            }
+
+            Token::Identifier(name) => {
+                // Instruction mnemonic
+                let line = tok.line;
+                if let Some(op) = Opcode::from_mnemonic(name) {
+                    code_offset += op.size() as u32;
+                    i += 1;
+                    // Skip any operand tokens on this line
+                    skip_to_newline(&tokens, &mut i);
+                } else {
+                    errors.push(AssemblyError {
+                        line,
+                        message: format!("unknown mnemonic: {name}"),
+                    });
+                    i += 1;
+                    skip_to_newline(&tokens, &mut i);
+                }
+            }
+
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    let code_size = code_offset;
+    let data_size = data_offset;
+    let global_count = global_offset / 3;
+
+    // Patch data symbols: add code_size
+    // Patch global symbols: add code_size + data_size
+    for sym in symbols.values_mut() {
+        match sym.sym_type {
+            SymType::Data => sym.value += code_size,
+            SymType::Global => sym.value += code_size + data_size,
+            SymType::Code | SymType::Const => {}
+        }
+    }
+
+    if entry_point.is_none() {
+        errors.push(AssemblyError {
+            line: 0,
+            message: "missing .proc main".into(),
+        });
+    }
+
+    // ── Pass 2: Code Emission ──
+
+    let mut code: Vec<u8> = Vec::with_capacity(code_size as usize);
+    i = 0;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        match &tok.token {
+            Token::Newline | Token::Label(_) | Token::Comma => {
+                i += 1;
+            }
+
+            Token::Directive(_) => {
+                i += 1;
+                skip_to_newline(&tokens, &mut i);
+            }
+
+            Token::Identifier(name) => {
+                let line = tok.line;
+                if let Some(op) = Opcode::from_mnemonic(name) {
+                    code.push(op as u8);
+                    i += 1;
+
+                    match op.encoding() {
+                        Encoding::None => {
+                            // Ignore trailing operand (e.g. `ret 1`)
+                            skip_to_newline(&tokens, &mut i);
+                        }
+                        Encoding::Imm8 => {
+                            let val = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            code.push(val as u8);
+                            skip_to_newline(&tokens, &mut i);
+                        }
+                        Encoding::Imm24 => {
+                            let val = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            emit_le24(&mut code, val);
+                            skip_to_newline(&tokens, &mut i);
+                        }
+                        Encoding::D8A24 => {
+                            // d8, a24 — two operands (depth, address)
+                            let d = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            // skip comma if present
+                            if i < tokens.len() && tokens[i].token == Token::Comma {
+                                i += 1;
+                            }
+                            let a = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            code.push(d as u8);
+                            emit_le24(&mut code, a);
+                            skip_to_newline(&tokens, &mut i);
+                        }
+                        Encoding::D8O8 => {
+                            // d8, o8 — two operands
+                            let d = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            if i < tokens.len() && tokens[i].token == Token::Comma {
+                                i += 1;
+                            }
+                            let o = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            code.push(d as u8);
+                            code.push(o as u8);
+                            skip_to_newline(&tokens, &mut i);
+                        }
+                    }
+                } else {
+                    // Unknown mnemonic — already reported in pass 1
+                    i += 1;
+                    skip_to_newline(&tokens, &mut i);
+                }
+            }
+
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    AssemblyResult {
+        code,
+        data: data_bytes,
+        entry_point: entry_point.unwrap_or(0),
+        global_count,
+        errors,
+    }
 }
 
 /// Assemble .spc source and produce a complete .p24 binary.
-pub fn assemble_to_p24(_source: &str) -> Result<Vec<u8>, Vec<AssemblyError>> {
-    todo!("assembler not yet implemented")
+pub fn assemble_to_p24(source: &str) -> Result<Vec<u8>, Vec<AssemblyError>> {
+    let result = assemble(source);
+    if !result.errors.is_empty() {
+        return Err(result.errors);
+    }
+
+    let mut binary = Vec::with_capacity(P24_HEADER_SIZE + result.code.len() + result.data.len());
+
+    // Header
+    binary.extend_from_slice(&P24_MAGIC);
+    binary.push(P24_VERSION);
+    emit_le24(&mut binary, result.entry_point);
+    emit_le24(&mut binary, result.code.len() as u32);
+    emit_le24(&mut binary, result.data.len() as u32);
+    emit_le24(&mut binary, result.global_count);
+    binary.push(0x00); // flags
+
+    // Body
+    binary.extend_from_slice(&result.code);
+    binary.extend_from_slice(&result.data);
+
+    Ok(binary)
 }
 
 /// Load a .p24 binary into a LoadedImage.
-pub fn load_p24(_binary: &[u8]) -> Result<LoadedImage, LoadError> {
-    todo!("loader not yet implemented")
+pub fn load_p24(binary: &[u8]) -> Result<LoadedImage, LoadError> {
+    if binary.len() < P24_HEADER_SIZE {
+        return Err(LoadError::TooShort);
+    }
+    if binary[0..4] != P24_MAGIC {
+        return Err(LoadError::BadMagic);
+    }
+    let version = binary[4];
+    if version != P24_VERSION {
+        return Err(LoadError::BadVersion(version));
+    }
+
+    let entry_point = read_le24(&binary[5..8]);
+    let code_size = read_le24(&binary[8..11]) as usize;
+    let data_size = read_le24(&binary[11..14]) as usize;
+    let global_count = read_le24(&binary[14..17]);
+
+    let body = &binary[P24_HEADER_SIZE..];
+    if body.len() < code_size + data_size {
+        return Err(LoadError::Truncated);
+    }
+
+    Ok(LoadedImage {
+        entry_point,
+        code: body[..code_size].to_vec(),
+        data: body[code_size..code_size + data_size].to_vec(),
+        global_count,
+    })
+}
+
+// ── Helper functions ──
+
+fn insert_symbol(
+    symbols: &mut HashMap<String, Symbol>,
+    name: &str,
+    value: u32,
+    sym_type: SymType,
+    line: usize,
+) -> Result<(), AssemblyError> {
+    if let Some(existing) = symbols.get(name) {
+        return Err(AssemblyError {
+            line,
+            message: format!(
+                "duplicate symbol '{name}' (first defined at line {})",
+                existing.line
+            ),
+        });
+    }
+    symbols.insert(
+        name.to_string(),
+        Symbol {
+            value,
+            sym_type,
+            line,
+        },
+    );
+    Ok(())
+}
+
+fn expect_identifier(tokens: &[lexer::Located], i: &mut usize) -> Option<String> {
+    if *i < tokens.len()
+        && let Token::Identifier(name) = &tokens[*i].token
+    {
+        let name = name.clone();
+        *i += 1;
+        return Some(name);
+    }
+    None
+}
+
+fn expect_number(tokens: &[lexer::Located], i: &mut usize) -> Option<i32> {
+    if *i < tokens.len()
+        && let Token::Number(n) = &tokens[*i].token
+    {
+        let n = *n;
+        *i += 1;
+        return Some(n);
+    }
+    None
+}
+
+fn skip_to_newline(tokens: &[lexer::Located], i: &mut usize) {
+    while *i < tokens.len() && tokens[*i].token != Token::Newline {
+        *i += 1;
+    }
+}
+
+fn resolve_operand(
+    tokens: &[lexer::Located],
+    i: &mut usize,
+    symbols: &HashMap<String, Symbol>,
+    line: usize,
+    errors: &mut Vec<AssemblyError>,
+) -> u32 {
+    if *i >= tokens.len() || tokens[*i].token == Token::Newline {
+        errors.push(AssemblyError {
+            line,
+            message: "missing operand".into(),
+        });
+        return 0;
+    }
+    match &tokens[*i].token {
+        Token::Number(n) => {
+            let val = *n;
+            *i += 1;
+            val as u32
+        }
+        Token::Identifier(name) => {
+            *i += 1;
+            if let Some(sym) = symbols.get(name.as_str()) {
+                sym.value
+            } else {
+                errors.push(AssemblyError {
+                    line,
+                    message: format!("unresolved symbol: {name}"),
+                });
+                0
+            }
+        }
+        _ => {
+            errors.push(AssemblyError {
+                line,
+                message: format!("unexpected token as operand: {:?}", tokens[*i].token),
+            });
+            *i += 1;
+            0
+        }
+    }
+}
+
+fn emit_le24(out: &mut Vec<u8>, val: u32) {
+    out.push(val as u8);
+    out.push((val >> 8) as u8);
+    out.push((val >> 16) as u8);
+}
+
+fn read_le24(bytes: &[u8]) -> u32 {
+    u32::from(bytes[0]) | (u32::from(bytes[1]) << 8) | (u32::from(bytes[2]) << 16)
 }
 
 #[cfg(test)]
