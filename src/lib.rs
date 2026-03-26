@@ -130,8 +130,6 @@ impl Opcode {
             | Opcode::And
             | Opcode::Or
             | Opcode::Not
-            | Opcode::Ret
-            | Opcode::RetV
             | Opcode::Leave
             | Opcode::Load
             | Opcode::Store
@@ -140,6 +138,8 @@ impl Opcode {
 
             // IMM8 encoding (2 bytes)
             Opcode::PushS
+            | Opcode::Ret
+            | Opcode::RetV
             | Opcode::Trap
             | Opcode::Enter
             | Opcode::Loadl
@@ -853,6 +853,8 @@ mod tests {
         assert_eq!(Opcode::Calln.size(), 5);
         assert_eq!(Opcode::Loadn.size(), 3);
         assert_eq!(Opcode::Sys.size(), 2);
+        assert_eq!(Opcode::Ret.size(), 2);
+        assert_eq!(Opcode::RetV.size(), 2);
     }
 
     #[test]
