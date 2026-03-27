@@ -84,7 +84,12 @@ fn assemble_nested() {
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
 }
 
-// t09-bitwise uses shl/xor opcodes not in the current COR24 spec — skipped
+#[test]
+fn assemble_bitwise() {
+    let source = include_str!("../../../sw-vibe-coding/pv24a/tests/t09-bitwise.spc");
+    let result = assemble(source);
+    assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+}
 
 #[test]
 fn assemble_traps() {
@@ -104,7 +109,7 @@ fn round_trip_all_tests() {
         include_str!("../../../sw-vibe-coding/pv24a/tests/t06-compare.spc"),
         include_str!("../../../sw-vibe-coding/pv24a/tests/t07-memory.spc"),
         include_str!("../../../sw-vibe-coding/pv24a/tests/t08-nested.spc"),
-        // t09-bitwise skipped: uses shl/xor not in current spec
+        include_str!("../../../sw-vibe-coding/pv24a/tests/t09-bitwise.spc"),
         include_str!("../../../sw-vibe-coding/pv24a/tests/t10-traps.spc"),
     ];
 
@@ -198,4 +203,87 @@ fn const_symbol_resolution() {
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
     // enter 0 (auto), push 42, halt, leave (auto)
     assert_eq!(result.code, vec![0x40, 0x00, 0x01, 42, 0, 0, 0x00, 0x41]);
+}
+
+/// Ground truth test: verify all opcode values match pvm.s exactly.
+/// If pvm.s changes, this test must be updated to match.
+/// Format: (mnemonic, expected_byte, expected_encoding_size)
+#[test]
+fn opcode_table_matches_pvm_s() {
+    // Source: pvm.s opcode comments (grep for '; 0x')
+    let pvm_s_opcodes: &[(&str, u8, usize)] = &[
+        // Stack (0x00-0x06)
+        ("halt", 0x00, 1),
+        ("push", 0x01, 4),
+        ("push_s", 0x02, 2),
+        ("dup", 0x03, 1),
+        ("drop", 0x04, 1),
+        ("swap", 0x05, 1),
+        ("over", 0x06, 1),
+        // Arithmetic (0x10-0x15)
+        ("add", 0x10, 1),
+        ("sub", 0x11, 1),
+        ("mul", 0x12, 1),
+        ("div", 0x13, 1),
+        ("mod", 0x14, 1),
+        ("neg", 0x15, 1),
+        // Logic (0x16-0x1B)
+        ("and", 0x16, 1),
+        ("or", 0x17, 1),
+        ("xor", 0x18, 1),
+        ("not", 0x19, 1),
+        ("shl", 0x1A, 1),
+        ("shr", 0x1B, 1),
+        // Comparison (0x20-0x25)
+        ("eq", 0x20, 1),
+        ("ne", 0x21, 1),
+        ("lt", 0x22, 1),
+        ("le", 0x23, 1),
+        ("gt", 0x24, 1),
+        ("ge", 0x25, 1),
+        // Control flow (0x30-0x36)
+        ("jmp", 0x30, 4),
+        ("jz", 0x31, 4),
+        ("jnz", 0x32, 4),
+        ("call", 0x33, 4),
+        ("ret", 0x34, 2),
+        ("calln", 0x35, 5),
+        ("trap", 0x36, 2),
+        // Local/Global/Nonlocal (0x40-0x4B)
+        ("enter", 0x40, 2),
+        ("leave", 0x41, 1),
+        ("loadl", 0x42, 2),
+        ("storel", 0x43, 2),
+        ("loadg", 0x44, 4),
+        ("storeg", 0x45, 4),
+        ("addrl", 0x46, 2),
+        ("addrg", 0x47, 4),
+        ("loada", 0x48, 2),
+        ("storea", 0x49, 2),
+        ("loadn", 0x4A, 3),
+        ("storen", 0x4B, 3),
+        // Memory indirect (0x50-0x53)
+        ("load", 0x50, 1),
+        ("store", 0x51, 1),
+        ("loadb", 0x52, 1),
+        ("storeb", 0x53, 1),
+        // System (0x60)
+        ("sys", 0x60, 2),
+    ];
+
+    for &(mnemonic, expected_byte, expected_size) in pvm_s_opcodes {
+        let op = Opcode::from_mnemonic(mnemonic)
+            .unwrap_or_else(|| panic!("mnemonic '{mnemonic}' not recognized"));
+        assert_eq!(
+            op as u8, expected_byte,
+            "opcode '{mnemonic}': expected 0x{expected_byte:02X}, got 0x{:02X}",
+            op as u8
+        );
+        assert_eq!(
+            op.size(),
+            expected_size,
+            "opcode '{mnemonic}': expected size {expected_size}, got {}",
+            op.size()
+        );
+    }
 }

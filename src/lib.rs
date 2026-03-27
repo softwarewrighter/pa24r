@@ -35,11 +35,11 @@ impl Encoding {
     }
 }
 
-/// All 36 p-code opcodes. Values match pvm.s ground truth.
+/// P-code opcodes. Values match pvm.s ground truth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Opcode {
-    // Stack operations
+    // Stack operations (0x00-0x06)
     Halt = 0x00,
     Push = 0x01,
     PushS = 0x02,
@@ -48,7 +48,7 @@ pub enum Opcode {
     Swap = 0x05,
     Over = 0x06,
 
-    // Arithmetic
+    // Arithmetic (0x10-0x15)
     Add = 0x10,
     Sub = 0x11,
     Mul = 0x12,
@@ -56,7 +56,15 @@ pub enum Opcode {
     Mod = 0x14,
     Neg = 0x15,
 
-    // Comparison
+    // Logic (0x16-0x1B)
+    And = 0x16,
+    Or = 0x17,
+    Xor = 0x18,
+    Not = 0x19,
+    Shl = 0x1A,
+    Shr = 0x1B,
+
+    // Comparison (0x20-0x25)
     Eq = 0x20,
     Ne = 0x21,
     Lt = 0x22,
@@ -64,44 +72,36 @@ pub enum Opcode {
     Gt = 0x24,
     Ge = 0x25,
 
-    // Logic
-    And = 0x26,
-    Or = 0x27,
-    Not = 0x28,
-
-    // Control flow
+    // Control flow (0x30-0x36)
     Jmp = 0x30,
     Jz = 0x31,
     Jnz = 0x32,
     Call = 0x33,
     Ret = 0x34,
-    RetV = 0x35,
+    Calln = 0x35,
     Trap = 0x36,
 
-    // Frame management
+    // Local / Global / Nonlocal access (0x40-0x4B)
     Enter = 0x40,
     Leave = 0x41,
     Loadl = 0x42,
     Storel = 0x43,
-    Loada = 0x44,
-    Storea = 0x45,
+    Loadg = 0x44,
+    Storeg = 0x45,
+    Addrl = 0x46,
+    Addrg = 0x47,
+    Loada = 0x48,
+    Storea = 0x49,
+    Loadn = 0x4A,
+    Storen = 0x4B,
 
-    // Memory (global + indirect)
+    // Memory indirect (0x50-0x53)
     Load = 0x50,
     Store = 0x51,
     Loadb = 0x52,
     Storeb = 0x53,
-    Loadg = 0x54,
-    Storeg = 0x55,
-    Addrg = 0x56,
-    Addrl = 0x57,
 
-    // Nonlocal access
-    Loadn = 0x58,
-    Storen = 0x59,
-    Calln = 0x5A,
-
-    // System calls
+    // System calls (0x60)
     Sys = 0x60,
 }
 
@@ -121,15 +121,18 @@ impl Opcode {
             | Opcode::Div
             | Opcode::Mod
             | Opcode::Neg
+            | Opcode::And
+            | Opcode::Or
+            | Opcode::Xor
+            | Opcode::Not
+            | Opcode::Shl
+            | Opcode::Shr
             | Opcode::Eq
             | Opcode::Ne
             | Opcode::Lt
             | Opcode::Le
             | Opcode::Gt
             | Opcode::Ge
-            | Opcode::And
-            | Opcode::Or
-            | Opcode::Not
             | Opcode::Leave
             | Opcode::Load
             | Opcode::Store
@@ -139,14 +142,13 @@ impl Opcode {
             // IMM8 encoding (2 bytes)
             Opcode::PushS
             | Opcode::Ret
-            | Opcode::RetV
             | Opcode::Trap
             | Opcode::Enter
             | Opcode::Loadl
             | Opcode::Storel
+            | Opcode::Addrl
             | Opcode::Loada
             | Opcode::Storea
-            | Opcode::Addrl
             | Opcode::Sys => Encoding::Imm8,
 
             // IMM24 encoding (4 bytes)
@@ -159,10 +161,10 @@ impl Opcode {
             | Opcode::Storeg
             | Opcode::Addrg => Encoding::Imm24,
 
-            // D8_A24 encoding (5 bytes)
+            // D8_A24 encoding (5 bytes): calln depth8 addr24
             Opcode::Calln => Encoding::D8A24,
 
-            // D8_O8 encoding (3 bytes)
+            // D8_O8 encoding (3 bytes): loadn/storen depth8 off8
             Opcode::Loadn | Opcode::Storen => Encoding::D8O8,
         }
     }
@@ -196,13 +198,16 @@ impl Opcode {
             "ge" => Some(Opcode::Ge),
             "and" => Some(Opcode::And),
             "or" => Some(Opcode::Or),
+            "xor" => Some(Opcode::Xor),
             "not" => Some(Opcode::Not),
+            "shl" => Some(Opcode::Shl),
+            "shr" => Some(Opcode::Shr),
             "jmp" => Some(Opcode::Jmp),
             "jz" => Some(Opcode::Jz),
             "jnz" => Some(Opcode::Jnz),
             "call" => Some(Opcode::Call),
             "ret" => Some(Opcode::Ret),
-            "ret_v" => Some(Opcode::RetV),
+            "calln" => Some(Opcode::Calln),
             "trap" => Some(Opcode::Trap),
             "enter" => Some(Opcode::Enter),
             "leave" => Some(Opcode::Leave),
@@ -220,7 +225,6 @@ impl Opcode {
             "addrl" => Some(Opcode::Addrl),
             "loadn" => Some(Opcode::Loadn),
             "storen" => Some(Opcode::Storen),
-            "calln" => Some(Opcode::Calln),
             "sys" => Some(Opcode::Sys),
             _ => None,
         }
@@ -691,14 +695,14 @@ fn opcode_size(op: u8) -> usize {
     // Map opcode byte to encoding size using the same logic as Opcode::encoding().
     // This handles unknown opcodes gracefully (treats as 1 byte).
     match op {
-        // IMM8 (2 bytes)
-        0x02 | 0x34 | 0x35 | 0x36 | 0x40 | 0x42 | 0x43 | 0x44 | 0x45 | 0x57 | 0x60 => 2,
-        // IMM24 (4 bytes)
-        0x01 | 0x30 | 0x31 | 0x32 | 0x33 | 0x54 | 0x55 | 0x56 => 4,
-        // D8_A24 (5 bytes)
-        0x5A => 5,
-        // D8_O8 (3 bytes)
-        0x58 | 0x59 => 3,
+        // IMM8 (2 bytes): push_s, ret, trap, enter, loadl, storel, addrl, loada, storea, sys
+        0x02 | 0x34 | 0x36 | 0x40 | 0x42 | 0x43 | 0x46 | 0x48 | 0x49 | 0x60 => 2,
+        // IMM24 (4 bytes): push, jmp, jz, jnz, call, loadg, storeg, addrg
+        0x01 | 0x30 | 0x31 | 0x32 | 0x33 | 0x44 | 0x45 | 0x47 => 4,
+        // D8_A24 (5 bytes): calln
+        0x35 => 5,
+        // D8_O8 (3 bytes): loadn, storen
+        0x4A | 0x4B => 3,
         // NONE and everything else (1 byte)
         _ => 1,
     }
@@ -846,9 +850,12 @@ mod tests {
         assert_eq!(Opcode::Ge as u8, 0x25);
 
         // Logic
-        assert_eq!(Opcode::And as u8, 0x26);
-        assert_eq!(Opcode::Or as u8, 0x27);
-        assert_eq!(Opcode::Not as u8, 0x28);
+        assert_eq!(Opcode::And as u8, 0x16);
+        assert_eq!(Opcode::Or as u8, 0x17);
+        assert_eq!(Opcode::Xor as u8, 0x18);
+        assert_eq!(Opcode::Not as u8, 0x19);
+        assert_eq!(Opcode::Shl as u8, 0x1A);
+        assert_eq!(Opcode::Shr as u8, 0x1B);
 
         // Control flow
         assert_eq!(Opcode::Jmp as u8, 0x30);
@@ -856,31 +863,28 @@ mod tests {
         assert_eq!(Opcode::Jnz as u8, 0x32);
         assert_eq!(Opcode::Call as u8, 0x33);
         assert_eq!(Opcode::Ret as u8, 0x34);
-        assert_eq!(Opcode::RetV as u8, 0x35);
+        assert_eq!(Opcode::Calln as u8, 0x35);
         assert_eq!(Opcode::Trap as u8, 0x36);
 
-        // Frame management
+        // Local / Global / Nonlocal access
         assert_eq!(Opcode::Enter as u8, 0x40);
         assert_eq!(Opcode::Leave as u8, 0x41);
         assert_eq!(Opcode::Loadl as u8, 0x42);
         assert_eq!(Opcode::Storel as u8, 0x43);
-        assert_eq!(Opcode::Loada as u8, 0x44);
-        assert_eq!(Opcode::Storea as u8, 0x45);
+        assert_eq!(Opcode::Loadg as u8, 0x44);
+        assert_eq!(Opcode::Storeg as u8, 0x45);
+        assert_eq!(Opcode::Addrl as u8, 0x46);
+        assert_eq!(Opcode::Addrg as u8, 0x47);
+        assert_eq!(Opcode::Loada as u8, 0x48);
+        assert_eq!(Opcode::Storea as u8, 0x49);
+        assert_eq!(Opcode::Loadn as u8, 0x4A);
+        assert_eq!(Opcode::Storen as u8, 0x4B);
 
-        // Memory
+        // Memory indirect
         assert_eq!(Opcode::Load as u8, 0x50);
         assert_eq!(Opcode::Store as u8, 0x51);
         assert_eq!(Opcode::Loadb as u8, 0x52);
         assert_eq!(Opcode::Storeb as u8, 0x53);
-        assert_eq!(Opcode::Loadg as u8, 0x54);
-        assert_eq!(Opcode::Storeg as u8, 0x55);
-        assert_eq!(Opcode::Addrg as u8, 0x56);
-        assert_eq!(Opcode::Addrl as u8, 0x57);
-
-        // Nonlocal
-        assert_eq!(Opcode::Loadn as u8, 0x58);
-        assert_eq!(Opcode::Storen as u8, 0x59);
-        assert_eq!(Opcode::Calln as u8, 0x5A);
 
         // System
         assert_eq!(Opcode::Sys as u8, 0x60);
@@ -891,12 +895,12 @@ mod tests {
         // Verify we have exactly 36 opcodes by checking from_mnemonic covers all
         let mnemonics = [
             "halt", "push", "push_s", "dup", "drop", "swap", "over", "add", "sub", "mul", "div",
-            "mod", "neg", "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "jmp", "jz",
-            "jnz", "call", "ret", "ret_v", "trap", "enter", "leave", "loadl", "storel", "loada",
-            "storea", "load", "store", "loadb", "storeb", "loadg", "storeg", "addrg", "addrl",
-            "loadn", "storen", "calln", "sys",
+            "mod", "neg", "and", "or", "xor", "not", "shl", "shr", "eq", "ne", "lt", "le", "gt",
+            "ge", "jmp", "jz", "jnz", "call", "ret", "calln", "trap", "enter", "leave", "loadl",
+            "storel", "loadg", "storeg", "addrl", "addrg", "loada", "storea", "loadn", "storen",
+            "load", "store", "loadb", "storeb", "sys",
         ];
-        assert_eq!(mnemonics.len(), 47);
+        assert_eq!(mnemonics.len(), 49);
         for m in mnemonics {
             assert!(
                 Opcode::from_mnemonic(m).is_some(),
@@ -924,11 +928,12 @@ mod tests {
         assert_eq!(Opcode::Halt.size(), 1);
         assert_eq!(Opcode::Push.size(), 4);
         assert_eq!(Opcode::PushS.size(), 2);
+        assert_eq!(Opcode::Ret.size(), 2);
         assert_eq!(Opcode::Calln.size(), 5);
         assert_eq!(Opcode::Loadn.size(), 3);
+        assert_eq!(Opcode::Loada.size(), 2);
+        assert_eq!(Opcode::Loadg.size(), 4);
         assert_eq!(Opcode::Sys.size(), 2);
-        assert_eq!(Opcode::Ret.size(), 2);
-        assert_eq!(Opcode::RetV.size(), 2);
     }
 
     #[test]
