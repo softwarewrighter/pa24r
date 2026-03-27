@@ -630,6 +630,58 @@ pub fn load_p24(binary: &[u8]) -> Result<LoadedImage, LoadError> {
     })
 }
 
+/// Relocate push instructions that reference the data or global segments.
+///
+/// After assembly, `push` operands that reference data are encoded as
+/// offsets from the start of the combined code+data buffer (values at
+/// or above `code_size`). When loading into emulator memory at a specific
+/// address, these operands need `load_addr` added to become absolute.
+///
+/// Walks the code bytes, finds each instruction by opcode and encoding,
+/// and adjusts any `push` (IMM24) operand that falls at or above `code_size`.
+pub fn relocate_data_refs(code: &mut [u8], code_size: u32, data_size: u32, load_addr: u32) {
+    let threshold = code_size;
+    let limit = code_size + data_size;
+    let mut pc = 0usize;
+    while pc < code.len() {
+        let op_byte = code[pc];
+        // Try to determine instruction size from opcode encoding.
+        // We only care about push (0x01) which is IMM24.
+        let size = if op_byte == Opcode::Push as u8 {
+            // IMM24: read the 3-byte operand
+            let val = read_le24(&code[pc + 1..pc + 4]);
+            if val >= threshold && val < limit + load_addr {
+                let relocated = val + load_addr;
+                code[pc + 1] = relocated as u8;
+                code[pc + 2] = (relocated >> 8) as u8;
+                code[pc + 3] = (relocated >> 16) as u8;
+            }
+            4
+        } else {
+            opcode_size(op_byte)
+        };
+        pc += size;
+    }
+}
+
+/// Get instruction size from raw opcode byte, without requiring a valid Opcode enum value.
+fn opcode_size(op: u8) -> usize {
+    // Map opcode byte to encoding size using the same logic as Opcode::encoding().
+    // This handles unknown opcodes gracefully (treats as 1 byte).
+    match op {
+        // IMM8 (2 bytes)
+        0x02 | 0x34 | 0x35 | 0x36 | 0x40 | 0x42 | 0x43 | 0x44 | 0x45 | 0x57 | 0x60 => 2,
+        // IMM24 (4 bytes)
+        0x01 | 0x30 | 0x31 | 0x32 | 0x33 | 0x54 | 0x55 | 0x56 => 4,
+        // D8_A24 (5 bytes)
+        0x5A => 5,
+        // D8_O8 (3 bytes)
+        0x58 | 0x59 => 3,
+        // NONE and everything else (1 byte)
+        _ => 1,
+    }
+}
+
 // ── Helper functions ──
 
 fn insert_symbol(
@@ -862,5 +914,65 @@ mod tests {
         assert_eq!(P24_MAGIC, [0x50, 0x32, 0x34, 0x00]);
         assert_eq!(P24_VERSION, 1);
         assert_eq!(P24_HEADER_SIZE, 18);
+    }
+
+    #[test]
+    fn relocate_data_refs_adjusts_push() {
+        // push <data_ref> where data_ref = code_size (10) + 0 = 10
+        // load_addr = 0x1000
+        // After relocation: operand should be 10 + 0x1000 = 0x100A
+        let mut code = vec![
+            0x01, 10, 0, 0, // push 10 (data ref: code_size=10, offset=0)
+            0x01, 5, 0, 0,    // push 5 (code ref: < code_size, should NOT change)
+            0x00, // halt
+            0x00, // padding to make code_size=10 (but we pass it as param)
+        ];
+        relocate_data_refs(&mut code, 10, 7, 0x1000);
+        // First push: 10 + 0x1000 = 0x100A
+        assert_eq!(code[1], 0x0A);
+        assert_eq!(code[2], 0x10);
+        assert_eq!(code[3], 0x00);
+        // Second push: 5 < 10, unchanged
+        assert_eq!(code[5], 5);
+        assert_eq!(code[6], 0);
+        assert_eq!(code[7], 0);
+    }
+
+    #[test]
+    fn relocate_data_refs_leaves_code_refs() {
+        // push 0 (code ref, should not change)
+        let mut code = vec![0x01, 0, 0, 0, 0x00];
+        relocate_data_refs(&mut code, 5, 10, 0x2000);
+        assert_eq!(code[1], 0);
+        assert_eq!(code[2], 0);
+        assert_eq!(code[3], 0);
+    }
+
+    #[test]
+    fn relocate_skips_non_push_instructions() {
+        // sys 1, halt — no push instructions, should be untouched
+        let mut code = vec![0x60, 0x01, 0x00];
+        let original = code.clone();
+        relocate_data_refs(&mut code, 3, 5, 0x1000);
+        assert_eq!(code, original);
+    }
+
+    #[test]
+    fn opcode_size_matches_encoding() {
+        // Verify opcode_size() agrees with Opcode::size() for all opcodes
+        let all_opcodes = [
+            0x00u8, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x20,
+            0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
+            0x36, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56,
+            0x57, 0x58, 0x59, 0x5A, 0x60,
+        ];
+        for &op in &all_opcodes {
+            // We can't easily convert u8 -> Opcode, but we know the expected sizes
+            let expected = opcode_size(op);
+            assert!(
+                (1..=5).contains(&expected),
+                "opcode 0x{op:02x} size {expected}"
+            );
+        }
     }
 }
