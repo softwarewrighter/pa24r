@@ -337,6 +337,7 @@ pub fn assemble(source: &str) -> AssemblyResult {
                 match dir.as_str() {
                     ".proc" => {
                         // .proc <name> <nargs>
+                        // Auto-emit `enter N` as first instruction (matches pasm.s)
                         let name = expect_identifier(&tokens, &mut i);
                         if let Some(name) = name {
                             if name == "main" {
@@ -353,10 +354,14 @@ pub fn assemble(source: &str) -> AssemblyResult {
                                 message: ".proc missing name".into(),
                             });
                         }
-                        // Skip nargs (and any other trailing tokens on this line)
+                        // Read nargs for the auto-emitted enter instruction
+                        let _nargs = expect_number(&tokens, &mut i).unwrap_or(0);
+                        code_offset += Opcode::Enter.size() as u32; // enter N = 2 bytes
                         skip_to_newline(&tokens, &mut i);
                     }
                     ".end" => {
+                        // Auto-emit `leave` before implicit end (matches pasm.s)
+                        code_offset += Opcode::Leave.size() as u32; // leave = 1 byte
                         skip_to_newline(&tokens, &mut i);
                     }
                     ".data" => {
@@ -502,9 +507,26 @@ pub fn assemble(source: &str) -> AssemblyResult {
                 i += 1;
             }
 
-            Token::Directive(_) => {
+            Token::Directive(dir) => {
                 i += 1;
-                skip_to_newline(&tokens, &mut i);
+                match dir.as_str() {
+                    ".proc" => {
+                        // Auto-emit enter N
+                        let _name = expect_identifier(&tokens, &mut i);
+                        let nargs = expect_number(&tokens, &mut i).unwrap_or(0);
+                        code.push(Opcode::Enter as u8);
+                        code.push(nargs as u8);
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                    ".end" => {
+                        // Auto-emit leave
+                        code.push(Opcode::Leave as u8);
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                    _ => {
+                        skip_to_newline(&tokens, &mut i);
+                    }
+                }
             }
 
             Token::Identifier(name) => {

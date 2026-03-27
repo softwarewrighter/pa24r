@@ -181,7 +181,8 @@ fn metadata_directives_skipped() {
 ";
     let result = assemble(source);
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
-    assert_eq!(result.code, vec![0x00]); // just halt
+    // enter 0 (auto from .proc), halt, leave (auto from .end)
+    assert_eq!(result.code, vec![0x40, 0x00, 0x00, 0x41]);
 }
 
 #[test]
@@ -195,6 +196,6 @@ fn const_symbol_resolution() {
 ";
     let result = assemble(source);
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
-    // push 42 = [0x01, 42, 0, 0], halt = [0x00]
-    assert_eq!(result.code, vec![0x01, 42, 0, 0, 0x00]);
+    // enter 0 (auto), push 42, halt, leave (auto)
+    assert_eq!(result.code, vec![0x40, 0x00, 0x01, 42, 0, 0, 0x00, 0x41]);
 }
