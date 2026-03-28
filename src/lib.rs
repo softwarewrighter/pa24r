@@ -483,13 +483,13 @@ pub fn assemble(source: &str) -> AssemblyResult {
     let data_size = data_offset;
     let global_count = global_offset / 3;
 
-    // Patch data symbols: add code_size
-    // Patch global symbols: add code_size + data_size
+    // Patch data symbols: add code_size (data follows code in memory)
+    // Global symbols are NOT patched here — their value stays as the raw
+    // word index. The code emitter adjusts based on context: loadg/storeg
+    // use the raw word index, while push uses code_size + data_size + index.
     for sym in symbols.values_mut() {
-        match sym.sym_type {
-            SymType::Data => sym.value += code_size,
-            SymType::Global => sym.value += code_size + data_size,
-            SymType::Code | SymType::Const => {}
+        if let SymType::Data = sym.sym_type {
+            sym.value += code_size;
         }
     }
 
@@ -502,6 +502,7 @@ pub fn assemble(source: &str) -> AssemblyResult {
 
     // ── Pass 2: Code Emission ──
 
+    let global_base = code_size + data_size;
     let mut code: Vec<u8> = Vec::with_capacity(code_size as usize);
     i = 0;
     while i < tokens.len() {
@@ -545,34 +546,39 @@ pub fn assemble(source: &str) -> AssemblyResult {
                             skip_to_newline(&tokens, &mut i);
                         }
                         Encoding::Imm8 => {
-                            let val = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            let val = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
                             code.push(val as u8);
                             skip_to_newline(&tokens, &mut i);
                         }
                         Encoding::Imm24 => {
-                            let val = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            // loadg/storeg/addrg use raw word index for globals
+                            let gb = match op {
+                                Opcode::Loadg | Opcode::Storeg | Opcode::Addrg => None,
+                                _ => Some(global_base),
+                            };
+                            let val = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, gb);
                             emit_le24(&mut code, val);
                             skip_to_newline(&tokens, &mut i);
                         }
                         Encoding::D8A24 => {
                             // d8, a24 — two operands (depth, address)
-                            let d = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            let d = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
                             // skip comma if present
                             if i < tokens.len() && tokens[i].token == Token::Comma {
                                 i += 1;
                             }
-                            let a = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            let a = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
                             code.push(d as u8);
                             emit_le24(&mut code, a);
                             skip_to_newline(&tokens, &mut i);
                         }
                         Encoding::D8O8 => {
                             // d8, o8 — two operands
-                            let d = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            let d = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
                             if i < tokens.len() && tokens[i].token == Token::Comma {
                                 i += 1;
                             }
-                            let o = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors);
+                            let o = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
                             code.push(d as u8);
                             code.push(o as u8);
                             skip_to_newline(&tokens, &mut i);
@@ -676,7 +682,7 @@ pub fn relocate_data_refs(code: &mut [u8], code_size: u32, data_size: u32, load_
         let size = if op_byte == Opcode::Push as u8 {
             // IMM24: read the 3-byte operand
             let val = read_le24(&code[pc + 1..pc + 4]);
-            if val >= threshold && val < limit + load_addr {
+            if val >= threshold && val < limit {
                 let relocated = val + load_addr;
                 code[pc + 1] = relocated as u8;
                 code[pc + 2] = (relocated >> 8) as u8;
@@ -765,12 +771,16 @@ fn skip_to_newline(tokens: &[lexer::Located], i: &mut usize) {
     }
 }
 
+/// Resolve an operand token to a numeric value.
+/// `global_base`: if Some, global symbols get this base added (for `push` etc).
+/// If None, global symbols use raw word index (for `loadg`/`storeg`/`addrg`).
 fn resolve_operand(
     tokens: &[lexer::Located],
     i: &mut usize,
     symbols: &HashMap<String, Symbol>,
     line: usize,
     errors: &mut Vec<AssemblyError>,
+    global_base: Option<u32>,
 ) -> u32 {
     if *i >= tokens.len() || tokens[*i].token == Token::Newline {
         errors.push(AssemblyError {
@@ -788,7 +798,18 @@ fn resolve_operand(
         Token::Identifier(name) => {
             *i += 1;
             if let Some(sym) = symbols.get(name.as_str()) {
-                sym.value
+                match sym.sym_type {
+                    SymType::Global => {
+                        if let Some(base) = global_base {
+                            // Absolute address: base + word_index * 3
+                            base + sym.value
+                        } else {
+                            // Raw word index for loadg/storeg/addrg
+                            sym.value / 3
+                        }
+                    }
+                    _ => sym.value,
+                }
             } else {
                 errors.push(AssemblyError {
                     line,
