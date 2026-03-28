@@ -546,7 +546,14 @@ pub fn assemble(source: &str) -> AssemblyResult {
                             skip_to_newline(&tokens, &mut i);
                         }
                         Encoding::Imm8 => {
-                            let val = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
+                            let val = resolve_operand(
+                                &tokens,
+                                &mut i,
+                                &symbols,
+                                line,
+                                &mut errors,
+                                Some(global_base),
+                            );
                             code.push(val as u8);
                             skip_to_newline(&tokens, &mut i);
                         }
@@ -556,29 +563,58 @@ pub fn assemble(source: &str) -> AssemblyResult {
                                 Opcode::Loadg | Opcode::Storeg | Opcode::Addrg => None,
                                 _ => Some(global_base),
                             };
-                            let val = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, gb);
+                            let val =
+                                resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, gb);
                             emit_le24(&mut code, val);
                             skip_to_newline(&tokens, &mut i);
                         }
                         Encoding::D8A24 => {
                             // d8, a24 — two operands (depth, address)
-                            let d = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
+                            let d = resolve_operand(
+                                &tokens,
+                                &mut i,
+                                &symbols,
+                                line,
+                                &mut errors,
+                                Some(global_base),
+                            );
                             // skip comma if present
                             if i < tokens.len() && tokens[i].token == Token::Comma {
                                 i += 1;
                             }
-                            let a = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
+                            let a = resolve_operand(
+                                &tokens,
+                                &mut i,
+                                &symbols,
+                                line,
+                                &mut errors,
+                                Some(global_base),
+                            );
                             code.push(d as u8);
                             emit_le24(&mut code, a);
                             skip_to_newline(&tokens, &mut i);
                         }
                         Encoding::D8O8 => {
                             // d8, o8 — two operands
-                            let d = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
+                            let d = resolve_operand(
+                                &tokens,
+                                &mut i,
+                                &symbols,
+                                line,
+                                &mut errors,
+                                Some(global_base),
+                            );
                             if i < tokens.len() && tokens[i].token == Token::Comma {
                                 i += 1;
                             }
-                            let o = resolve_operand(&tokens, &mut i, &symbols, line, &mut errors, Some(global_base));
+                            let o = resolve_operand(
+                                &tokens,
+                                &mut i,
+                                &symbols,
+                                line,
+                                &mut errors,
+                                Some(global_base),
+                            );
                             code.push(d as u8);
                             code.push(o as u8);
                             skip_to_newline(&tokens, &mut i);
